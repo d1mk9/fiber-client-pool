@@ -10,6 +10,41 @@ go get github.com/yourrepo/fiber-client-pool
 
 ## Быстрый старт
 
+### Использование одиночного клиента
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+
+    "fiberclientpool/pkg/config"
+    "fiberclientpool/pkg/client"
+)
+
+func main() {
+    cfg := config.DefaultConfig()
+    c := client.New(cfg)
+    defer c.Close()
+
+    res, err := c.R().
+        EnableTrace().
+        Get("https://httpbin.org/get")
+    fmt.Println(err, res)
+    fmt.Println(res.Request.TraceInfo())
+
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println("Status:", res.StatusCode)
+    fmt.Println("Body:", res.String())
+    fmt.Println("Content-Type:", res.Header("Content-Type"))
+}
+```
+
+### Использование пула клиентов
+
 ```go
 package main
 
@@ -57,8 +92,9 @@ func main() {
 
 ## Интерфейс
 
+- `client.New(cfg)` — создать одиночный клиент  
 - `pool.New(cfg)` — создать пул клиентов  
-- `pool.R()` — взять клиента по round-robin  
+- `pool.R()` / `client.R()` — взять `Request`  
 - `Request` (fluent API):
   - `.SetHeader(k, v string)`  
   - `.SetBody(any)` / `.SetJSON(any)` / `.SetBodyRaw([]byte, ct)`  
@@ -98,8 +134,8 @@ if err != nil {
     log.Fatal(err)
 }
 ti := res.Request.TraceInfo()
-fmt.Printf("Start=%v FirstByte=%v End=%v Err=%v
-", ti.Start, ti.FirstByte, ti.End, ti.Err)
+fmt.Printf("Start=%v FirstByte=%v End=%v Err=%v\n",
+    ti.Start, ti.FirstByte, ti.End, ti.Err)
 ```
 
 > Подробные стадии (DNS, TCP connect, TLS handshake) не собираются, т.к. в Fiber client/fasthttp нет httptrace.
@@ -132,6 +168,3 @@ go test ./pkg/client -v
 ```bash
 go test ./pkg/pool -v
 ```
-
-
-

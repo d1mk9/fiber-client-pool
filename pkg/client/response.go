@@ -14,8 +14,17 @@ type Response struct {
 }
 
 func (r *Response) Header(key string) string {
+	if r == nil || r.Headers == nil {
+		return ""
+	}
 	return r.Headers.Get(key)
+}
 
+func (r *Response) String() string {
+	if r == nil {
+		return "nil"
+	}
+	return string(r.Body)
 }
 
 func responseFromFiber(fr *fibercli.Response, req *Request) *Response {
