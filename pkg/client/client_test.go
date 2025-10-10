@@ -1046,3 +1046,106 @@ func TestHEAD_Stream_EmptyBody(t *testing.T) {
 		t.Fatalf("HEAD must not write body, got %d bytes", buf.Len())
 	}
 }
+
+func TestFreeze_ParallelExecute_JSONBody_OK(t *testing.T) {
+	srv, base := startEchoServer(t)
+	defer srv.Close()
+
+	c := newTestClient(t)
+	defer c.Close()
+
+	// реплейбл тело
+	orig := []byte(`{"hello":"world","n":42}`)
+	req := c.R().
+		SetHeader("Content-Type", "application/json").
+		SetBody(orig).
+		Freeze() // замораживаем, чтобы доп. копий/локов не было
+
+	const N = 64
+	var wg sync.WaitGroup
+	wg.Add(N)
+
+	errs := make(chan error, N)
+	results := make(chan []byte, N)
+
+	for i := 0; i < N; i++ {
+		go func() {
+			defer wg.Done()
+			res, err := req.Post(base + "/echo")
+			if err != nil {
+				errs <- err
+				return
+			}
+			if res.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("status=%d", res.StatusCode)
+				return
+			}
+			results <- append([]byte(nil), res.Body...)
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+	close(results)
+
+	for err := range errs {
+		t.Fatalf("parallel execute failed: %v", err)
+	}
+
+	// все ответы должны быть идентичны оригиналу
+	for body := range results {
+		if !bytes.Equal(body, orig) {
+			t.Fatalf("mismatch: got=%q want=%q", string(body), string(orig))
+		}
+	}
+}
+
+func TestClone_ParallelExecute_NonReplayableReader_OK(t *testing.T) {
+	srv, base := startEchoServer(t)
+	defer srv.Close()
+
+	c := newTestClient(t)
+	defer c.Close()
+
+	// базовый запрос без тела — будем клонировать и подставлять свой io.Reader на каждый запуск
+	baseReq := c.R().
+		SetHeader("Content-Type", "text/plain")
+
+	const N = 64
+	var wg sync.WaitGroup
+	wg.Add(N)
+
+	errs := make(chan error, N)
+
+	for i := 0; i < N; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			payload := fmt.Sprintf("stream-%03d", i)
+
+			// КЛЮЧЕВОЕ: клон + свой reader на каждый параллельный вызов
+			req := baseReq.Clone().SetBody(strings.NewReader(payload))
+
+			res, err := req.Post(base + "/echo")
+			if err != nil {
+				errs <- fmt.Errorf("post error: %w", err)
+				return
+			}
+			if res.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("status=%d", res.StatusCode)
+				return
+			}
+			if string(res.Body) != payload {
+				errs <- fmt.Errorf("echo mismatch: got=%q want=%q", string(res.Body), payload)
+				return
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("parallel clone+reader failed: %v", err)
+	}
+}
