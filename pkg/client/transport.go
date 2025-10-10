@@ -210,6 +210,12 @@ func (r *Request) doHTTP(c httpCall) (*Response, bool, error) {
 		}
 	}
 
+	if timeoutSec > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+		defer cancel()
+	}
+
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, reqBody)
 	if err != nil {
 		return nil, false, err
@@ -218,8 +224,8 @@ func (r *Request) doHTTP(c httpCall) (*Response, bool, error) {
 		req.Header.Set(k, v)
 	}
 
-	client := &http.Client{Timeout: time.Duration(timeoutSec) * time.Second}
-	resp, err := client.Do(req)
+	httpc := r.client.httpc
+	resp, err := httpc.Do(req)
 	if err != nil {
 		return nil, !bodyIsReader, err
 	}

@@ -3,14 +3,16 @@ package client
 import (
 	"context"
 	"fiberclientpool/pkg/config"
+	"net/http"
 	"time"
 
 	fibercli "github.com/gofiber/fiber/v3/client"
 )
 
 type Client struct {
-	cfg config.Config
-	cli *fibercli.Client
+	cfg   config.Config
+	cli   *fibercli.Client
+	httpc *http.Client
 }
 
 func New(cfg config.Config) *Client {
@@ -27,7 +29,23 @@ func New(cfg config.Config) *Client {
 	if cfg.MaxResponseSize <= 0 {
 		cfg.MaxResponseSize = def.MaxResponseSize
 	}
-	return &Client{cfg: cfg, cli: fibercli.New()}
+
+	tr := &http.Transport{
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        0,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+	}
+	httpc := &http.Client{
+		Transport: tr,
+		Timeout:   0,
+	}
+
+	return &Client{
+		cfg:   cfg,
+		cli:   fibercli.New(),
+		httpc: httpc,
+	}
 }
 
 func (c *Client) R() *Request {
@@ -57,5 +75,8 @@ func (c *Client) SetRetryPolicy(count int, min, max time.Duration) *Client {
 }
 
 func (c *Client) Close() error {
+	if tr, ok := c.httpc.Transport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
 	return nil
 }
