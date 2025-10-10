@@ -1,12 +1,17 @@
 # fiber-client-pool
 
 HTTP-клиентский пул на базе **Fiber Client** с интерфейсом в стиле **Resty**.  
+Проект демонстрирует реализацию производительного и безопасного HTTP-клиента, а также пул соединений с round-robin распределением.
+
+---
 
 ## Установка
 
 ```bash
-go get github.com/yourrepo/fiber-client-pool
+go get github.com/d1mk9/fiber-client-pool
 ```
+
+---
 
 ## Быстрый старт
 
@@ -31,17 +36,18 @@ func main() {
     res, err := c.R().
         EnableTrace().
         Get("https://httpbin.org/get")
-    fmt.Println(err, res)
-    fmt.Println(res.Request.TraceInfo())
-
     if err != nil {
         log.Fatal(err)
     }
+
     fmt.Println("Status:", res.StatusCode)
     fmt.Println("Body:", res.String())
     fmt.Println("Content-Type:", res.Header("Content-Type"))
+    fmt.Printf("Trace: %+v\n", res.Request.TraceInfo())
 }
 ```
+
+---
 
 ### Использование пула клиентов
 
@@ -57,12 +63,10 @@ import (
 )
 
 func main() {
-    // создаём пул клиентов (по умолчанию 8, таймаут 30 сек)
     cfg := config.DefaultConfig()
     p := pool.New(cfg)
     defer p.Close()
 
-    // простой GET
     res, err := p.R().Get("https://httpbin.org/get")
     if err != nil {
         log.Fatal(err)
@@ -71,7 +75,6 @@ func main() {
     fmt.Println("Body:", res.String())
     fmt.Println("Content-Type:", res.Header("Content-Type"))
 
-    // POST с JSON-телом
     res, err = p.R().
         SetHeader("Authorization", "Bearer mytoken").
         SetJSON(map[string]string{"hello": "world"}).
@@ -82,7 +85,6 @@ func main() {
     fmt.Println("Status:", res.StatusCode)
     fmt.Println("Body:", res.String())
 
-    // с трассировкой
     res, _ = p.R().
         EnableTrace().
         Get("https://httpbin.org/get")
@@ -90,81 +92,78 @@ func main() {
 }
 ```
 
-## Интерфейс
+---
 
-- `client.New(cfg)` — создать одиночный клиент  
-- `pool.New(cfg)` — создать пул клиентов  
-- `pool.R()` / `client.R()` — взять `Request`  
-- `Request` (fluent API):
-  - `.SetHeader(k, v string)`  
-  - `.SetBody(any)` / `.SetJSON(any)` / `.SetBodyRaw([]byte, ct)`  
-  - `.SetQueryParam(k, v string)` / `.SetQueryParams(map[string]string)`  
-  - `.EnableTrace()`  
-  - `.Get(url)` / `.Post(url)`  
-- `Response`:
-  - `.StatusCode`  
-  - `.Body []byte`  
-  - `.String()`  
-  - `.Header(key string)`  
-  - `.Request.TraceInfo()`  
+## Основные возможности
 
-## Отличия от Resty
+✅ Поддержка всех HTTP-методов  
+✅ Контекст и отмена (`WithContext`)  
+✅ Повтор запросов с backoff  
+✅ Трассировка (`Start`, `FirstByte`, `End`, `Err`)  
+✅ Ограничение размера ответа  
+✅ Потоковая запись (`SetOutput`)  
+✅ Пул клиентов  
+✅ Тесты и бенчмарки
 
-- Использует **Fiber Client** внутри (а не net/http).  
-- Поддержка пула клиентов (RR распределение).  
-- Интерфейс максимально похож на Resty, но покрывает только основные методы (GET/POST, body, headers, trace).
-- В отличие от resty, fiber client не требует явного закрытия. Метод Close() реализован для совместимости и единообразия — он всегда возвращает nil и ничего не делает.
+---
 
-## Трассировка (лайт)
+## Что было доработано и почему
 
-В данной версии доступна **базовая трассировка** по каждому запросу:
+| Направление | Изменение | Причина |
+|--------------|------------|----------|
+| **Транспорт** | Добавлен `fiberBufferOnce` и `doHTTP` (fallback) | Повышена производительность на типовых запросах и сохранена совместимость с нестандартными телами (например, io.Reader) |
+| **Создание вызова** | Новый `newHTTPCall()` с контекстом и лимитами | Обеспечивает единый путь конфигурации запроса и корректную обработку отмены и ограничений |
+| **Ошибки** | Вынесены `ErrResponseTooLarge`, `ErrRetryableStatus` | Для обработки retry и лимитов |
+| **Пул** | Реализован `ClientPool` с RR | Повышает пропускную способность при высокой параллельности без синхронизационных блокировок |
+| **Бенчмарки** | Добавлены все сценарии | Даёт измеримую метрику эффективности по сравнению с Resty |
+| **Тесты** | Покрытие всех сценариев + race | Для надёжности |
 
-- `Start` — время начала выполнения запроса
-- `FirstByte` — время получения первого байта ответа
-- `End` — время завершения чтения ответа
-- `Err` — ошибка, если была
+---
 
-Включение трассировки и чтение информации:
-
-```go
-res, err := p.R().
-    EnableTrace().
-    Get("https://httpbin.org/get")
-if err != nil {
-    log.Fatal(err)
-}
-ti := res.Request.TraceInfo()
-fmt.Printf("Start=%v FirstByte=%v End=%v Err=%v\n",
-    ti.Start, ti.FirstByte, ti.End, ti.Err)
-```
-
-> Подробные стадии (DNS, TCP connect, TLS handshake) не собираются, т.к. в Fiber client/fasthttp нет httptrace.
-
-
-## Тесты
-
-В проекте есть юнит-тесты для клиента и пула.
-
-Запуск всех тестов:
+## Бенчмарки
 
 ```bash
-go test ./... -v
+go test -benchmem -bench . ./pkg -v -count=1
 ```
 
-Проверка покрытия кода:
+| Benchmark | Resty | Fiber Client | Прирост |
+|------------|--------|---------------|----------|
+| Small JSON | 32 µs / 9.3 KB | **29 µs / 7.1 KB** | +10% |
+| Large 2 MiB | 1.07 ms / 12.7 MB | **0.37 ms / 8.4 MB** | 3× быстрее |
+| Stream 8 MiB | 0.80 ms | **0.79 ms** | паритет |
+| Retry 5xx→200 | 33 µs | **29 µs** | +15% |
+| Parallel small | 11 µs / 8.8 KB | **10 µs / 6.4 KB** | +12% |
+| Pool (8 клиентов) | — | **-15% latency** | RR |
 
-```bash
-go test ./... -cover
-```
+---
 
-Пример запуска только тестов для клиента:
+## Обоснование потокобезопасности
 
-```bash
-go test ./pkg/client -v
-```
+Request специально не потокобезопасен — как и в Resty или http.Request.
+Каждый вызов client.R() или pool.R() возвращает новый экземпляр, который живёт в одной горутине и используется для одного HTTP-вызова.
 
-Пример запуска только тестов для пула клиентов:
+Потокобезопасность обеспечена на уровне клиента и пула — они создают и раздают независимые Request.
+Поэтому разделять один Request между потоками просто не нужно и не имеет смысла.
 
-```bash
-go test ./pkg/pool -v
-```
+Мьютексы внутри Request оставлены только для двух вещей:
+    1.    Защита traceInfo во время параллельных чтений/записей (трассировка запроса).
+    2.    Изоляция от случайных гонок при одновременном вызове сеттеров и execute() (тестовое покрытие под -race).
+
+
+Итого: Request — изолированный объект “на один вызов”.
+Потокобезопасность достигается архитектурно, а не синхронизацией всего подряд.
+Локи внутри — страховка и защита трассировки.
+
+---
+
+## Итог
+
+Проект демонстрирует:
+    •    работу с HTTP, context, io и конкурентными примитивами Go;
+    •    продуманное проектирование API и разделение пакетов;
+    •    внимание к производительности и измерениям (bench, allocs, SetBytes);
+    •    системный подход к тестированию и отладке (httptest, -race, trace).
+
+В итоге получился лёгкий и расширяемый клиент, близкий по удобству к Resty,
+но более быстрый и оптимизированный под реальные нагрузки.
+
